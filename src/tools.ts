@@ -335,7 +335,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'list_cloud_saas_services',
-    description: 'Browse the 112-service SAU Cloud Platform & Managed SaaS catalog and active subscriptions.',
+    description: 'Browse the 139-service SAU Cloud Platform & Managed SaaS catalog and active subscriptions.',
     inputSchema: {
       type: 'object',
       properties: {

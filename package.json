@@ -1,7 +1,7 @@
 {
   "name": "@serversareup/mcp-server",
   "mcpName": "com.serversareup/mcp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Model Context Protocol (MCP) server for managing Servers Are Up Linux VPS, Windows VMs, Docker containers, Virtual Datacenters, Resource Manager, Managed Cloud Storage, Security, and Cloud SaaS from AI assistants (Claude Code, Cursor, Copilot, Codex).",
   "type": "module",
   "main": "dist/index.js",
@@ -30,7 +30,7 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test test/*.test.mjs",
+    "test": "npm run build && node --test",
     "prepublishOnly": "npm run build",
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js"

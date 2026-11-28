@@ -5,15 +5,28 @@
  */
 
 import type { SAUClient } from './client.js';
+import {
+  encodeToon,
+  evaluateCommandGuardrail,
+  redactSecretsInPayload,
+  type McpFormat,
+} from './toon-and-guardrails.js';
 
 interface ToolResult {
   content: Array<{ type: 'text'; text: string }>;
   isError?: boolean;
 }
 
-function success(data: unknown): ToolResult {
+function resolveStdioFormat(args: Record<string, unknown>): McpFormat {
+  const raw = typeof args._format === 'string' ? args._format.trim().toLowerCase() : '';
+  if (raw === 'toon' || raw === 'json') return raw;
+  return process.env.SAU_MCP_FORMAT?.trim().toLowerCase() === 'toon' ? 'toon' : 'json';
+}
+
+function success(data: unknown, format: McpFormat = 'json'): ToolResult {
+  const safe = redactSecretsInPayload(data);
   return {
-    content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+    content: [{ type: 'text', text: format === 'toon' ? encodeToon(safe) : JSON.stringify(safe, null, 2) }],
   };
 }
 
@@ -27,8 +40,13 @@ function error(message: string): ToolResult {
 export async function handleToolCall(
   client: SAUClient,
   toolName: string,
-  args: Record<string, unknown>
+  rawArgs: Record<string, unknown>
 ): Promise<ToolResult> {
+  const fmt = resolveStdioFormat(rawArgs);
+  const args = Object.prototype.hasOwnProperty.call(rawArgs, '_format')
+    ? (({ _format: _ignored, ...rest }) => { void _ignored; return rest; })(rawArgs)
+    : rawArgs;
+  const ok = (data: unknown): ToolResult => success(data, fmt);
   try {
     switch (toolName) {
       case 'delete_instance':
@@ -36,49 +54,53 @@ export async function handleToolCall(
           || (args.idempotency_key !== undefined && typeof args.idempotency_key !== 'string')) {
           return error('id is required; permanent must be a boolean and idempotency_key must be a string.');
         }
-        return success(await client.deleteInstance(args.id, args.permanent === true, args.idempotency_key as string | undefined));
+        return ok(await client.deleteInstance(args.id, args.permanent === true, args.idempotency_key as string | undefined));
       case 'quote_backup_policy':
         if (typeof args.product_slug !== 'string' || !args.product_slug || typeof args.lineage_id !== 'string' || !args.lineage_id) {
           return error('Missing required parameters: product_slug, lineage_id');
         }
-        return success(await client.quoteBackupPolicy(args.product_slug, args.lineage_id));
+        return ok(await client.quoteBackupPolicy(args.product_slug, args.lineage_id));
       case 'list_backup_sources':
-        return success(await client.listBackupSources());
+        return ok(await client.listBackupSources());
       case 'get_catalog':
-        return success(await client.getCatalog(typeof args.type === 'string' ? args.type : undefined));
+        return ok(await client.getCatalog(typeof args.type === 'string' ? args.type : undefined));
       case 'create_order': {
         if (typeof args.idempotency_key !== 'string' || !args.order || typeof args.order !== 'object' || Array.isArray(args.order)) {
           return error('Missing required parameters: idempotency_key, order');
         }
-        return success(await client.createOrder(args.order as Record<string, unknown>, args.idempotency_key));
+        return ok(await client.createOrder(args.order as Record<string, unknown>, args.idempotency_key));
       }
       case 'get_order':
         if (typeof args.id !== 'string' || !args.id) return error('Missing required parameter: id');
-        return success(await client.getOrder(args.id));
+        return ok(await client.getOrder(args.id));
       case 'get_instance_access':
         if (typeof args.id !== 'string' || !args.id) return error('Missing required parameter: id');
-        return success(await client.getInstanceAccess(args.id, args.include_credentials === true));
+        return ok(await client.getInstanceAccess(args.id, args.include_credentials === true));
       case 'exec_instance': {
         if (typeof args.id !== 'string' || !args.id || !(typeof args.command === 'string' || Array.isArray(args.command))) {
           return error('Missing required parameters: id, command');
         }
+        const guardReason = evaluateCommandGuardrail(args.command as string | string[]);
+        if (guardReason) {
+          return error(`Blocked by ops-cage guardrail: ${guardReason}`);
+        }
         const result = await client.execInstance(args.id, args.command as string | string[], typeof args.timeout_ms === 'number' ? args.timeout_ms : undefined);
-        return { ...success(result), ...(result.pending || result.success ? {} : { isError: true }) };
+        return { ...ok(result), ...(result.pending || result.success ? {} : { isError: true }) };
       }
       case 'get_game_operation': {
         if (typeof args.id !== 'string' || !args.id || typeof args.operation_id !== 'string' || !args.operation_id) return error('Missing required parameters: id, operation_id');
         const result = await client.getGameOperation(args.id, args.operation_id);
-        return { ...success(result), ...(result.success === false ? { isError: true } : {}) };
+        return { ...ok(result), ...(result.success === false ? { isError: true } : {}) };
       }
       case 'read_instance_file':
         if (typeof args.id !== 'string' || typeof args.path !== 'string') return error('Missing required parameters: id, path');
-        return success(await client.readInstanceFile(args.id, args.path));
+        return ok(await client.readInstanceFile(args.id, args.path));
       case 'write_instance_file':
         if (typeof args.id !== 'string' || typeof args.path !== 'string' || typeof args.content !== 'string') return error('Missing required parameters: id, path, content');
-        return success(await client.writeInstanceFile(args.id, args.path, args.content));
+        return ok(await client.writeInstanceFile(args.id, args.path, args.content));
       case 'list_instances': {
         const instances = await client.listInstances();
-        return success({
+        return ok({
           count: instances.length,
           instances: instances.map((i) => ({
             id: i.id,
@@ -96,35 +118,35 @@ export async function handleToolCall(
         const id = args.id as string;
         if (!id) return error('Missing required parameter: id');
         const instance = await client.getInstance(id);
-        return success(instance);
+        return ok(instance);
       }
 
       case 'start_instance': {
         const id = args.id as string;
         if (!id) return error('Missing required parameter: id');
         const result = await client.powerAction(id, 'start');
-        return success(result);
+        return ok(result);
       }
 
       case 'stop_instance': {
         const id = args.id as string;
         if (!id) return error('Missing required parameter: id');
         const result = await client.powerAction(id, 'stop');
-        return success(result);
+        return ok(result);
       }
 
       case 'reboot_instance': {
         const id = args.id as string;
         if (!id) return error('Missing required parameter: id');
         const result = await client.powerAction(id, 'reboot');
-        return success(result);
+        return ok(result);
       }
 
       case 'reset_instance': {
         const id = args.id as string;
         if (!id) return error('Missing required parameter: id');
         const result = await client.powerAction(id, 'reset');
-        return success(result);
+        return ok(result);
       }
 
       case 'rename_instance': {
@@ -132,7 +154,7 @@ export async function handleToolCall(
         const name = args.name as string;
         if (!id || !name) return error('Missing required parameters: id, name');
         const instance = await client.updateInstance(id, { name });
-        return success({ success: true, name: instance.name });
+        return ok({ success: true, name: instance.name });
       }
 
       case 'set_hostname': {
@@ -140,7 +162,7 @@ export async function handleToolCall(
         const hostname = args.hostname as string;
         if (!id || !hostname) return error('Missing required parameters: id, hostname');
         const instance = await client.updateInstance(id, { hostname });
-        return success({ success: true, hostname: instance.hostname });
+        return ok({ success: true, hostname: instance.hostname });
       }
 
       case 'tag_instance': {
@@ -148,12 +170,12 @@ export async function handleToolCall(
         const tags = args.tags as string[];
         if (!id || !tags) return error('Missing required parameters: id, tags');
         const instance = await client.updateInstance(id, { tags });
-        return success({ success: true, tags: instance.tags });
+        return ok({ success: true, tags: instance.tags });
       }
 
       case 'list_ssh_keys': {
         const keys = await client.listSSHKeys();
-        return success({ count: keys.length, keys });
+        return ok({ count: keys.length, keys });
       }
 
       case 'add_ssh_key': {
@@ -161,21 +183,21 @@ export async function handleToolCall(
         const publicKey = args.public_key as string;
         if (!name || !publicKey) return error('Missing required parameters: name, public_key');
         const key = await client.addSSHKey(name, publicKey);
-        return success({ success: true, key });
+        return ok({ success: true, key });
       }
 
       case 'delete_ssh_key': {
         const id = args.id as string;
         if (!id) return error('Missing required parameter: id');
         await client.deleteSSHKey(id);
-        return success({ success: true, message: `SSH key ${id} deleted` });
+        return ok({ success: true, message: `SSH key ${id} deleted` });
       }
 
       case 'list_snapshots': {
         const id = args.id as string;
         if (!id) return error('Missing required parameter: id');
         const snapshots = await client.listSnapshots(id);
-        return success({ count: snapshots.length, snapshots });
+        return ok({ count: snapshots.length, snapshots });
       }
 
       case 'create_snapshot': {
@@ -183,13 +205,13 @@ export async function handleToolCall(
         const name = args.name as string | undefined;
         if (!id) return error('Missing required parameter: id');
         const result = await client.createSnapshot(id, name);
-        return success(result);
+        return ok(result);
       }
 
       case 'list_checkpoints': {
         const id = args.id as string | undefined;
         const checkpoints = await client.listCheckpoints(id);
-        return success({ count: checkpoints.length, checkpoints });
+        return ok({ count: checkpoints.length, checkpoints });
       }
 
       case 'create_checkpoint': {
@@ -197,7 +219,7 @@ export async function handleToolCall(
         const name = args.name as string | undefined;
         const description = args.description as string | undefined;
         const result = await client.createCheckpoint(id, name, description);
-        return success(result);
+        return ok(result);
       }
 
       case 'restore_checkpoint': {
@@ -205,12 +227,12 @@ export async function handleToolCall(
         const name = args.name as string;
         if (!name) return error('Missing required parameter: name');
         const result = await client.restoreCheckpoint(id, name);
-        return success(result);
+        return ok(result);
       }
 
       case 'get_account': {
         const account = await client.getAccount();
-        return success(account);
+        return ok(account);
       }
 
       case 'get_resource_manager': {
@@ -220,44 +242,44 @@ export async function handleToolCall(
             params[k] = args[k] as string;
           }
         }
-        return success(await client.getResourceManager(params));
+        return ok(await client.getResourceManager(params));
       }
 
       case 'manage_resource_manager': {
         const action = args.action as string;
         if (!action) return error('Missing required parameter: action');
         const payload = (args.payload && typeof args.payload === 'object' ? args.payload : {}) as Record<string, unknown>;
-        return success(await client.manageResourceManager(action, payload));
+        return ok(await client.manageResourceManager(action, payload));
       }
 
       case 'list_cloud_saas_services': {
-        return success(await client.listCloudSaaSServices(args.query as string | undefined, args.category as string | undefined));
+        return ok(await client.listCloudSaaSServices(args.query as string | undefined, args.category as string | undefined));
       }
 
       case 'manage_cloud_saas_subscription': {
-        return success(await client.manageCloudSaaSSubscription(args));
+        return ok(await client.manageCloudSaaSSubscription(args));
       }
 
       case 'get_cosmos_databases': {
-        return success(await client.getCosmosDatabases(args.databaseId as string | undefined, args.collectionName as string | undefined));
+        return ok(await client.getCosmosDatabases(args.databaseId as string | undefined, args.collectionName as string | undefined));
       }
 
       case 'manage_cosmos_database': {
         const action = args.action as string;
         if (!action) return error('Missing required parameter: action');
         const payload = (args.payload && typeof args.payload === 'object' ? args.payload : {}) as Record<string, unknown>;
-        return success(await client.manageCosmosDatabase(action, payload));
+        return ok(await client.manageCosmosDatabase(action, payload));
       }
 
       case 'get_key_vault_secrets': {
-        return success(await client.getKeyVaultSecrets(args.vaultName as string | undefined, args.secretName as string | undefined));
+        return ok(await client.getKeyVaultSecrets(args.vaultName as string | undefined, args.secretName as string | undefined));
       }
 
       case 'set_key_vault_secret': {
         const name = args.name as string;
         const value = args.value as string;
         if (!name || value === undefined) return error('Missing required parameters: name, value');
-        return success(
+        return ok(
           await client.setKeyVaultSecret({
             vaultName: args.vaultName as string | undefined,
             name,
@@ -268,41 +290,41 @@ export async function handleToolCall(
       }
 
       case 'get_sentinel_workspace': {
-        return success(await client.getSentinelWorkspace(args.kql as string | undefined));
+        return ok(await client.getSentinelWorkspace(args.kql as string | undefined));
       }
 
       case 'manage_sentinel_workspace': {
         const action = args.action as string;
         if (!action) return error('Missing required parameter: action');
         const payload = (args.payload && typeof args.payload === 'object' ? args.payload : {}) as Record<string, unknown>;
-        return success(await client.manageSentinelWorkspace(action, payload));
+        return ok(await client.manageSentinelWorkspace(action, payload));
       }
 
       case 'inspect_cloud_service_plane': {
         const plane = args.plane as string;
         if (!plane) return error('Missing required parameter: plane');
         const query = (args.query && typeof args.query === 'object' ? args.query : {}) as Record<string, unknown>;
-        return success(await client.inspectCloudServicePlane(plane, query));
+        return ok(await client.inspectCloudServicePlane(plane, query));
       }
 
       case 'operate_cloud_service_plane': {
         const plane = args.plane as string;
         if (!plane) return error('Missing required parameter: plane');
         const body = (args.body && typeof args.body === 'object' ? args.body : {}) as Record<string, unknown>;
-        return success(await client.operateCloudServicePlane(plane, body));
+        return ok(await client.operateCloudServicePlane(plane, body));
       }
 
       case 'list_updates': {
         const section = typeof args.section === 'string' ? args.section : undefined;
-        return success(await client.listUpdates(section));
+        return ok(await client.listUpdates(section));
       }
 
       case 'get_update_policy': {
-        return success(await client.getUpdatePolicy());
+        return ok(await client.getUpdatePolicy());
       }
 
       case 'set_update_policy': {
-        return success(
+        return ok(
           await client.setUpdatePolicy({
             platformAutoUpdate: typeof args.platformAutoUpdate === 'boolean' ? args.platformAutoUpdate : undefined,
             appProductAutoUpdate: typeof args.appProductAutoUpdate === 'boolean' ? args.appProductAutoUpdate : undefined,
@@ -323,7 +345,7 @@ export async function handleToolCall(
       case 'apply_update': {
         const targetId = args.targetId as string;
         if (!targetId) return error('Missing required parameter: targetId');
-        return success(
+        return ok(
           await client.applyUpdate({
             targetId,
             targetDomain: typeof args.targetDomain === 'string' ? args.targetDomain : undefined,
@@ -335,18 +357,18 @@ export async function handleToolCall(
       case 'rollback_update': {
         const jobId = args.jobId as string;
         if (!jobId) return error('Missing required parameter: jobId');
-        return success(await client.rollbackUpdate(jobId, typeof args.reason === 'string' ? args.reason : undefined));
+        return ok(await client.rollbackUpdate(jobId, typeof args.reason === 'string' ? args.reason : undefined));
       }
 
       case 'list_tenant_environments': {
         const env = typeof args.env === 'string' ? args.env : undefined;
-        return success(await client.listTenantEnvironments(env));
+        return ok(await client.listTenantEnvironments(env));
       }
 
       case 'inspect_tenant_environment_domain': {
         const domain = String(args.domain || '') as 'entra' | 'sentinel' | 'edge' | 'compliance' | 'monitoring' | 'plugins-mcp';
         if (!domain) return error('Missing required parameter: domain');
-        return success(await client.inspectTenantEnvironmentDomain(domain, typeof args.envId === 'string' ? args.envId : undefined));
+        return ok(await client.inspectTenantEnvironmentDomain(domain, typeof args.envId === 'string' ? args.envId : undefined));
       }
 
       case 'operate_tenant_environment_domain': {
@@ -354,7 +376,7 @@ export async function handleToolCall(
         const action = String(args.action || '');
         if (!domain || !action) return error('Missing required parameters: domain, action');
         const payload = (args.payload && typeof args.payload === 'object' ? args.payload : {}) as Record<string, unknown>;
-        return success(await client.operateTenantEnvironmentDomain(domain, action, payload, typeof args.envId === 'string' ? args.envId : undefined));
+        return ok(await client.operateTenantEnvironmentDomain(domain, action, payload, typeof args.envId === 'string' ? args.envId : undefined));
       }
 
       default:

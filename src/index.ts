@@ -31,6 +31,7 @@ import {
 import { SAUClient } from './client.js';
 import { TOOLS } from './tools.js';
 import { handleToolCall } from './handlers.js';
+import { redactSecretsInPayload } from './toon-and-guardrails.js';
 
 const API_TOKEN = process.env.SAU_API_TOKEN || process.env.SAU_API_KEY;
 const API_BASE = process.env.SAU_API_BASE || 'https://serversareup.com';
@@ -46,7 +47,7 @@ const client = new SAUClient(API_BASE, API_TOKEN);
 const server = new Server(
   {
     name: 'serversareup',
-    version: '0.3.0',
+    version: '0.3.1',
   },
   {
     capabilities: {
@@ -93,7 +94,7 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     throw new Error(`Unknown or invalid resource URI: ${uri}`);
   }
 
-  const instance = await client.getInstance(match[1]);
+  const instance = redactSecretsInPayload(await client.getInstance(match[1]));
   return {
     contents: [
       {

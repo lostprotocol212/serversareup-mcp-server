@@ -114,3 +114,27 @@ test('MCP follows all instance pages and accepts an empty successful deletion', 
   assert.match(urls[1], /offset=1$/);
   assert.equal((await handleToolCall(client, 'delete_ssh_key', { id: 'key-1' })).isError, undefined);
 });
+
+test('MCP enforces ops-cage guardrails, secret redaction, and _format=toon on tools', async () => {
+  const blocked = await handleToolCall(client, 'exec_instance', { id: 'ins-1', command: 'sudo /bin/rm -fr /*' });
+  assert.equal(blocked.isError, true);
+  assert.match(blocked.content[0].text, /ops-cage guardrail/);
+
+  globalThis.fetch = async () => Response.json({
+    instances: [{ id: 'ins-1', name: 'web', status: 'RUNNING', createdAt: '2026-11-01' }],
+    total: 1,
+  });
+  const toonRes = await handleToolCall(client, 'list_instances', { _format: 'toon' });
+  assert.equal(toonRes.isError, undefined);
+  assert.match(toonRes.content[0].text, /count: 1/);
+
+  globalThis.fetch = async () => Response.json({
+    success: true,
+    exitCode: 0,
+    stdout: 'STRIPE=sk_live_51ABCDEF1234567890abcd',
+    stderr: '',
+  });
+  const redactedRes = await handleToolCall(client, 'exec_instance', { id: 'ins-1', command: 'env' });
+  assert.doesNotMatch(redactedRes.content[0].text, /sk_live_51/);
+  assert.match(redactedRes.content[0].text, /\[REDACTED_STRIPE_KEY\]/);
+});
