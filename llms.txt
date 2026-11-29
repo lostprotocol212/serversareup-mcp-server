@@ -1,0 +1,4 @@
+# @serversareup/mcp-server v0.3.2
+
+Official MCP server for Servers Are Up (stdio npm package + hosted HTTP at https://serversareup.com/api/mcp/v1).
+- Supports TOON encoding (?format=toon / _format="toon") and ops-cage command guardrails.

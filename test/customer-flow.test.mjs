@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { afterEach, test } from 'node:test';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { SAUClient } from '../dist/client.js';
 import { handleToolCall } from '../dist/handlers.js';
+
+const ROOT_MCP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; });
@@ -137,4 +142,14 @@ test('MCP enforces ops-cage guardrails, secret redaction, and _format=toon on to
   const redactedRes = await handleToolCall(client, 'exec_instance', { id: 'ins-1', command: 'env' });
   assert.doesNotMatch(redactedRes.content[0].text, /sk_live_51/);
   assert.match(redactedRes.content[0].text, /\[REDACTED_STRIPE_KEY\]/);
+});
+
+test('MCP binary --help and --version exit 0 without requiring SAU_API_TOKEN', () => {
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.SAU_API_TOKEN;
+  delete cleanEnv.SAU_API_KEY;
+  const ver = execFileSync(process.execPath, [path.join(ROOT_MCP, 'dist', 'index.js'), '--version'], { encoding: 'utf8', env: cleanEnv }).trim();
+  assert.equal(ver, '0.3.2');
+  const help = execFileSync(process.execPath, [path.join(ROOT_MCP, 'dist', 'index.js'), '--help'], { encoding: 'utf8', env: cleanEnv });
+  assert.match(help, /SAU_MCP_FORMAT/);
 });

@@ -1,10 +1,17 @@
-# @serversareup/mcp-server (`v0.3.0`)
+# @serversareup/mcp-server (`v0.3.2`)
 
 [![MCP Ready — 195 Tools](https://serversareup.com/api/badges/mcp-ready)](https://serversareup.com/mcp)
 [![Servers Are Up Status](https://serversareup.com/api/badges/status)](https://serversareup.com/status)
 [![Cloud VPS — US KVM Compute](https://serversareup.com/api/badges/cloud-vps)](https://serversareup.com/pricing)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Discoverable on [Glama MCP Servers](https://glama.ai/mcp/servers) · Source mirror at [lostprotocol212/serversareup-mcp-server](https://github.com/lostprotocol212/serversareup-mcp-server).
+Discoverable on [Glama MCP Servers](https://glama.ai/mcp/servers) · Official Registry `com.serversareup/mcp` · Source mirror at [lostprotocol212/serversareup-mcp-server](https://github.com/lostprotocol212/serversareup-mcp-server).
+
+```mermaid
+flowchart LR
+  Agent["Claude / Cursor / Codex / Antigravity"] -->|"stdio JSON-RPC or Streamable HTTP"| Server["@serversareup/mcp-server (ops-cage + TOON)"]
+  Server -->|"guardrails check + secret scrub"| API["https://serversareup.com/api/v1"]
+```
 
 Model Context Protocol (MCP) server for managing [Servers Are Up](https://serversareup.com) virtual machines, Docker containers, Virtual Datacenters, multiplayer game servers, connected hybrid machines, **SAU Resource Manager**, **Managed Cloud Storage Hosted via Microsoft Azure**, Multi-Model Cloud Databases, Secrets Vault, OCI Container Registry, Cloud SIEM, and `139` Cloud & Managed SaaS services from AI assistants.
 

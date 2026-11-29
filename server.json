@@ -3,7 +3,7 @@
   "name": "com.serversareup/mcp",
   "title": "Servers Are Up Cloud & Hybrid Infrastructure MCP",
   "description": "US Linux & Windows VPS, Docker, Virtual Datacenters, Game Servers & Cloud APIs via MCP.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "websiteUrl": "https://serversareup.com/mcp",
   "repository": {
     "url": "https://github.com/lostprotocol212/serversareup-mcp-server",
@@ -24,7 +24,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@serversareup/mcp-server",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "transport": {
         "type": "stdio"
       },
